@@ -83,6 +83,11 @@ def save(path, state):
     tmp.replace(path)
 
 
+def demo_apps():
+    return [(name + '.example.com', f'http://127.0.0.1:{18743+i}')
+            for i, name in enumerate(('test', 'test2', 'test3'))]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=os.getenv('BURROW_HOME', '~/.burrow'))
@@ -91,6 +96,7 @@ def main():
     parser.add_argument('--config', help='Initial running config filename inside .cloudflared')
     commands = parser.add_subparsers(dest='action')
     commands.add_parser('list')
+    commands.add_parser('setup', help='Show first-run setup instructions')
     commands.add_parser('demo', help='Read-only dashboard for the three demo hostnames')
     publish = commands.add_parser('publish')
     publish.add_argument('host')
@@ -120,16 +126,26 @@ def main():
         return
     if args.action == 'check':
         sys.exit(verify(args.host, args.expect, args.wait))
+    if args.action == 'setup':
+        print('Burrow · Cloudflare setup')
+        print('1. Start a local HTTP app and install cloudflared: brew install cloudflared')
+        print('2. Connect a Cloudflare zone and create a locally managed tunnel.')
+        print('3. Follow the configuration steps at https://github.com/goyal-prateek/burrow#publish-an-app')
+        print('Use burrow demo to explore without publishing.')
+        return
     if args.action == 'demo':
         from prototypes.tui import dashboard
         import curses
-        apps = [(name + '.example.com', f'http://127.0.0.1:{18743+i}')
-                for i, name in enumerate(('test', 'test2', 'test3'))]
-        curses.wrapper(dashboard, apps, None, None, None)
+        curses.wrapper(dashboard, demo_apps(), None, None, None)
         return
     root = args.root.expanduser().absolute()
-    if args.action is None and not (root / '.cloudflared/tunnel-id').exists():
-        sys.exit(f'Missing tunnel state in {root}. Set BURROW_HOME or run burrow demo for a read-only preview.')
+    if args.action is None and not (root / 'routes.json').exists() and not args.config:
+        import curses
+        from prototypes.tui import welcome
+        if curses.wrapper(welcome, root):
+            from prototypes.tui import dashboard
+            curses.wrapper(dashboard, demo_apps(), None, None, None)
+        return
     if not args.binary:
         args.binary = str(root / 'cloudflared') if (root / 'cloudflared').is_file() else 'cloudflared'
     config = root / '.cloudflared'

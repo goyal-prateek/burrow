@@ -79,6 +79,6 @@ The Recovery column shows the most recent reconciler health check for the curren
 
 ## Split-pane dashboard
 
-Run `burrow` with the active tunnel home. Use `burrow demo` to preview the three example hostnames with live probes and read-only routing. Example origins can show Down when the demo servers are stopped.
+Run `burrow` with the active tunnel home. Use `burrow demo` to preview the three example hostnames with simulated readings and read-only routing.
 
 Click a hostname or use ↑/↓, j/k or 1–9 to change the right pane. From the list, Enter opens Details. Tab or → moves to actions. Use arrows to highlight an action and Enter to run it. Esc or ← returns focus to the list. Each bracketed action is clickable. The dashboard needs at least 60 columns and 20 rows.

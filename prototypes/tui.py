@@ -92,7 +92,9 @@ def dashboard(screen, apps, root, domain, binary):
     focus = -1
 
     def measure(host, url):
-        return describe(settings(root, host, url) if root else {}, url)
+        if not root:
+            return ['Sample app · simulated readings', 'CPU: 0.03 cores', 'RAM: 18 MiB']
+        return describe(settings(root, host, url), url)
 
     def open_app(host):
         if host in previews:
@@ -114,8 +116,11 @@ def dashboard(screen, apps, root, domain, binary):
         if index in jobs and any(not job.done() for job in jobs[index][0]):
             return
         host, url = apps[index]
-        jobs[index] = ([pool.submit(origin_ok, url), pool.submit(public_ok, host),
-                        pool.submit(mac_ok, host)], time.monotonic())
+        if root:
+            checks = [pool.submit(origin_ok, url), pool.submit(public_ok, host), pool.submit(mac_ok, host)]
+        else:
+            checks = [pool.submit(bool, value) for value in (True, index != 2, True)]
+        jobs[index] = (checks, time.monotonic())
         for job in jobs[index][0]:
             job.add_done_callback(record_finish)
 
@@ -207,7 +212,7 @@ def dashboard(screen, apps, root, domain, binary):
                     reading = readings.submit(measure, host, url)
                 for offset, value in enumerate(metrics.get(host, ['Reading usage…'])):
                     draw(10+offset, right, value)
-                actions = [('Open', 'o'), ('Check', 'r')]
+                actions = [('Open', 'o'), ('Check', 'r')] if root else [('Check', 'r')]
                 if root:
                     actions += [('Details', 'e'), ('Recovery', 'b')]
                 for i, (label, action) in enumerate(actions):
@@ -276,7 +281,7 @@ def dashboard(screen, apps, root, domain, binary):
                 panel(screen, root, host, url)
                 next_read = 0
                 check(selected)
-            elif key in (ord('o'), ord('O')):
+            elif key in (ord('o'), ord('O')) and root:
                 open_app(host)
             elif key == ord('r'):
                 check(selected)
@@ -557,3 +562,37 @@ def details(screen, root, host, url):
                 fresh = False
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+
+
+def welcome(screen, root):
+    """Show first-run choices without creating tunnel state or querying DNS."""
+    curses.curs_set(0)
+    curses.mousemask(curses.BUTTON1_PRESSED)
+    while True:
+        h, w = screen.getmaxyx()
+        screen.erase()
+        actions = Actions(screen)
+        if h >= 15 and w >= 55:
+            screen.addstr(1, 2, 'Welcome to Burrow', curses.A_BOLD)
+            screen.addstr(3, 2, 'Publish local apps from your Mac over HTTPS.')
+            screen.addstr(5, 2, 'No routes configured in ' + str(root)[:w-28])
+            actions.add(7, 2, '[Enter Explore demo]', 10, True)
+            screen.addstr(9, 2, 'To publish your first app, run burrow setup.')
+            screen.addstr(10, 2, 'Demo data stays local. No credentials required.', curses.A_DIM)
+            actions.add(12, 2, '[q Quit]', ord('q'))
+        else:
+            screen.addnstr(0, 0, 'Resize to 55 x 15. q quits.', max(0, w-1))
+        screen.refresh()
+        key = screen.getch()
+        if key == curses.KEY_MOUSE:
+            try:
+                _, x, y, _, pressed = curses.getmouse()
+            except curses.error:
+                continue
+            if not pressed & curses.BUTTON1_PRESSED:
+                continue
+            key = actions.hit(x, y)
+        if key in (ord('q'), 27, 3):
+            return False
+        if key in (10, 13, curses.KEY_ENTER) and h >= 15 and w >= 55:
+            return True
