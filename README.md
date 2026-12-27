@@ -1,49 +1,58 @@
 # Burrow
 
-Publish local HTTP apps from your Mac over HTTPS and monitor them in a terminal dashboard. Burrow shares one Cloudflare Tunnel across your apps and checks each local server, public URL, and Mac DNS lookup separately.
+Publish a local HTTP app from your Mac at a public HTTPS address on your domain. Burrow uses one Cloudflare Tunnel for all your apps. Its terminal dashboard checks the local server, public HTTPS, and DNS on your Mac separately.
 
-> **Burrow only supports domains managed by Cloudflare DNS.** You can keep your current registrar. The domain must be active in your Cloudflare account, with Cloudflare serving its DNS. You can try the offline demo without a domain or Cloudflare account.
+> **Publishing requires a domain managed by Cloudflare DNS.** You can keep your current registrar. The offline demo works without a domain or a Cloudflare account.
 
 ## Install with Homebrew
 
-On macOS with [Homebrew](https://brew.sh/) installed, run:
+On a Mac with [Homebrew](https://brew.sh/), run:
 
 ```sh
 brew install goyal-prateek/tap/burrow-cli
 burrow
 ```
 
-On first launch, press **Enter** to explore the offline demo or **q** to quit. After setup, `burrow` opens your live dashboard.
+Press **Enter** to explore the offline demo. Press **q** to quit. After setup, `burrow` opens the live dashboard.
 
-![Burrow terminal dashboard showing three apps, HTTPS status, and the selected app’s CPU, RAM, and recovery status](docs/images/burrow.png)
+![Burrow terminal dashboard showing three apps, HTTPS status, and the selected app's CPU, RAM, and recovery status](docs/images/burrow.png)
 
 *The Burrow dashboard with sample hostnames and simulated health and usage readings.*
 
 ## Publish an app
 
-Start a local HTTP app, then run these commands in your terminal. Replace `3000` with the port your app uses. **Publishing makes your app publicly accessible.** Check its authentication first.
+Start an HTTP server on your Mac. Replace `3000` with its port. **Anyone with the URL can reach the app**, so check its authentication before you publish.
 
 ```sh
 burrow setup
 burrow publish 3000
 ```
 
-1. **Connect once.** In the browser, sign in to Cloudflare and authorize the domain you want to use. Burrow remembers that domain, saves the certificate in macOS Keychain, creates a tunnel, writes the YAML, and starts the connector. If prompted, allow Keychain access.
-2. **Publish the port.** For a domain like `example.com`, port 3000 gets `https://app-3000.example.com`. Burrow checks the local app, creates the DNS record, and checks public HTTPS and local DNS. It refuses to overwrite an existing hostname.
+During setup, sign in to Cloudflare in your browser and select your domain. Burrow stores the certificate in macOS Keychain, creates the tunnel, writes its configuration, and starts the connector.
 
-Prefer a custom address? Use `burrow publish blog 3000` instead of the port-only command to get `https://blog.example.com`. Full hostnames also work.
+If you selected `example.com`, Burrow prints `https://app-3000.example.com` after it creates the DNS record. To choose your own name, run `burrow publish blog 3000` instead. That publishes the app at `https://blog.example.com`. Burrow leaves existing DNS records alone.
 
-### Manage your apps
+Open `burrow` and press **a** to publish another app. To remove a public route, run `burrow remove blog.example.com` with your hostname. The local server keeps running.
 
-```sh
-burrow                     # Open the dashboard
-burrow list                # Show published apps
-burrow publish api 8080    # Publish another app on the same tunnel
-```
+## Command reference
 
-Press **a** or click **+ Add app** in the dashboard to publish another service. To remove the first public route while keeping its local server running, use `burrow remove app-3000.example.com` with your actual domain.
+Run `burrow help` for every command and flag. For a single command, use `burrow help publish` or `burrow help recovery manage`. You can run help before setup.
 
-Burrow supports one Cloudflare DNS zone per Burrow home and one subdomain label per app. [Connect your domain to Cloudflare](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/) if you haven't already. Keep `~/.burrow` private. Run `burrow setup` again to start a stopped connector using its saved routes.
+| Command | What it does |
+| --- | --- |
+| `burrow` | Open the dashboard. |
+| `burrow demo` | Explore the dashboard offline with sample data. |
+| `burrow setup` | Connect a domain or restart a stopped connector. |
+| `burrow publish 3000` | Publish port 3000 under the default name. |
+| `burrow publish blog 3000` | Choose the subdomain for port 3000. |
+| `burrow list` | List routes and show which ones Burrow owns. |
+| `burrow check blog.example.com --wait 20` | Retry public verification for up to 20 seconds, then check the Mac's lookup. |
+| `burrow open blog.example.com` | Open the app in a browser. |
+| `burrow resources blog.example.com` | Show CPU, memory, and disk usage where available. |
+| `burrow recovery status` | Show the latest startup report. |
+| `burrow remove blog.example.com` | Remove a route and its DNS record. |
+
+See the [CLI guide](docs/cli.md) for Docker limits and recovery settings. Keep `~/.burrow` private. Burrow uses one tunnel and one Cloudflare zone per state directory. Each hostname supports one subdomain label. The Mac must stay awake and connected to serve requests.
 
 ## Dashboard controls
 
@@ -58,12 +67,13 @@ Burrow supports one Cloudflare DNS zone per Burrow home and one subdomain label 
 
 Use Tab to focus actions, Enter to activate, Esc to go back, and q to quit the dashboard. Use a terminal at least 60 columns wide and 20 rows tall with mouse reporting enabled. The demo disables publishing and configuration changes.
 
-## Operations
+## Upgrade with Homebrew
 
-- **Health:** `burrow check blog.example.com` compares public HTTPS with the Mac's lookup. Use `burrow open blog.example.com` for a browser preview when local DNS is stale.
-- **Resources:** Native apps expose usage readings and alerts. Burrow can apply CPU and memory caps to a local Docker container after verifying its port.
-- **Recovery:** Apps are externally managed by default. Register a startup command or a container explicitly. Boot supervision requires separate launchd setup and testing. See the [CLI guide](docs/cli.md).
-- **Scope:** One Mac, one tunnel, one zone, and one subdomain label per route. Availability depends on the Mac staying awake and connected.
+```sh
+brew update
+brew upgrade goyal-prateek/tap/burrow-cli
+burrow help
+```
 
 ## Run from source
 

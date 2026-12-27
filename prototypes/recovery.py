@@ -18,17 +18,18 @@ from .tui import routes, origin_ok, public_ok
 
 
 def options(parser):
-    actions = parser.add_subparsers(dest='operation', required=True)
+    actions = parser.add_subparsers(dest='operation', required=True, metavar='OPERATION', title='Operations')
     init = actions.add_parser('prepare', help='Copy tunnel runtime files to a new durable directory')
     init.add_argument('destination', type=Path)
-    manage = actions.add_parser('manage')
+    manage = actions.add_parser('manage', help='Register a startup command or a local container')
     manage.add_argument('host')
-    manage.add_argument('--cwd', type=Path, default=Path.cwd())
+    manage.add_argument('--cwd', type=Path, default=Path.cwd(), help='Working directory for the native command')
     manage.add_argument('--container', help='Existing Docker container name or ID')
-    manage.add_argument('command', nargs='*')
-    actions.add_parser('detach').add_argument('host')
-    actions.add_parser('run')
-    actions.add_parser('status')
+    manage.add_argument('command', nargs='*', help='Executable and arguments after --')
+    actions.add_parser('detach', help='Stop future launches and leave the app running').add_argument('host')
+    actions.add_parser('run', help='Start missing managed apps and check every route')
+    actions.add_parser('status', help='Show the latest recovery report')
+    return actions
 
 
 def write(path, data):

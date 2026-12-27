@@ -90,34 +90,62 @@ def demo_apps():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', type=Path, default=os.getenv('BURROW_HOME', '~/.burrow'))
-    parser.add_argument('--binary', default=os.getenv('BURROW_BIN'))
-    parser.add_argument('--domain', default=os.getenv('BURROW_DOMAIN'))
+    parser = argparse.ArgumentParser(
+        description="Publish local HTTP apps from your Mac through Cloudflare Tunnel.",
+        epilog="Run burrow to open the dashboard. Run burrow help for every flag.",
+    )
+    parser.add_argument('--root', type=Path, default=os.getenv('BURROW_HOME', '~/.burrow'),
+                        help='State directory. Defaults to BURROW_HOME or ~/.burrow')
+    parser.add_argument('--binary', default=os.getenv('BURROW_BIN'),
+                        help='Path to cloudflared. Overrides BURROW_BIN')
+    parser.add_argument('--domain', default=os.getenv('BURROW_DOMAIN'),
+                        help='Cloudflare zone for initial setup. Defaults to BURROW_DOMAIN')
     parser.add_argument('--config', help='Initial running config filename inside .cloudflared')
-    commands = parser.add_subparsers(dest='action')
-    commands.add_parser('list')
+    commands = parser.add_subparsers(dest='action', title='Commands', metavar='COMMAND')
+    guide = commands.add_parser('help', help='Show every command and flag, or help for a specific command')
+    guide.add_argument('topic', nargs='*', metavar='COMMAND', help='Example: recovery manage')
+    commands.add_parser('list', help='List published hostnames and their DNS ownership')
     commands.add_parser('setup', help='Sign in to Cloudflare and start a dedicated tunnel')
-    commands.add_parser('demo', help='Read-only dashboard for the three demo hostnames')
-    publish = commands.add_parser('publish')
+    commands.add_parser('demo', help='Explore the offline dashboard with sample data')
+    publish = commands.add_parser('publish', help='Publish a local HTTP port over HTTPS',
+        usage='%(prog)s PORT [--expect TEXT]\n       %(prog)s NAME PORT [--expect TEXT]',
+        epilog='Examples: burrow publish 3000, burrow publish blog 3000')
     publish.add_argument('host', help='Port, subdomain label or full hostname')
     publish.add_argument('port', type=int, nargs='?', help='Local HTTP port when specifying a name')
     publish.add_argument('--expect', help='Text required in the HTTPS response')
-    commands.add_parser('remove').add_argument('host')
-    add_options(commands.add_parser('check', help='Read-only public and local DNS/HTTPS diagnostics'))
-    preview = commands.add_parser('open', help='Preview HTTPS in an isolated Chrome window using public DNS')
-    preview.add_argument('host')
+    commands.add_parser('remove', help='Remove a managed route and its DNS record').add_argument(
+        'host', help='Full hostname. The local server keeps running')
+    add_options(commands.add_parser('check', help='Check public HTTPS and local DNS without changing settings'))
+    preview = commands.add_parser('open', help='Open the app in a browser with a Chrome fallback for local DNS failures')
+    preview.add_argument('host', help='Full hostname')
     preview.add_argument('--expect', help='Required text in the HTTPS response')
-    resources = commands.add_parser('resources', help='View or edit resource settings')
-    resources.add_argument('host')
-    resources.add_argument('--cpu', type=float)
-    resources.add_argument('--ram', type=int, help='MiB')
-    resources.add_argument('--storage', type=int, help='MiB')
-    resources.add_argument('--directory')
-    resources.add_argument('--docker')
+    resources = commands.add_parser('resources', help='View usage or set alerts and Docker limits')
+    resources.add_argument('host', help='Published hostname')
+    resources.add_argument('--cpu', type=float, help='CPU cores, for example 0.5')
+    resources.add_argument('--ram', type=int, help='Memory in MiB')
+    resources.add_argument('--storage', type=int, help='Disk usage alert in MiB')
+    resources.add_argument('--directory', help='Local data directory to measure')
+    resources.add_argument('--docker', help='Local container name or ID for CPU and RAM limits')
     from prototypes import recovery
-    recovery.options(commands.add_parser('recovery', help='Prepare or reconcile startup state'))
+    startup = recovery.options(commands.add_parser('recovery', help='Configure and check startup recovery'))
+    topics = {(name,): sub for name, sub in commands.choices.items()}
+    topics.update({('recovery', name): sub for name, sub in startup.choices.items()})
     args = parser.parse_args()
+    if args.action == 'help':
+        if args.topic:
+            topic = topics.get(tuple(args.topic))
+            if topic is None:
+                parser.error('Unknown help topic. Run burrow help to see all commands.')
+            topic.print_help()
+            return
+        parser.print_help()
+        print('\nQuick start: burrow setup, then burrow publish 3000')
+        print('Use global flags before the command. Example: burrow --root ~/.burrow list')
+        for name, topic in topics.items():
+            if name != ('help',):
+                print('\nburrow ' + ' '.join(name))
+                topic.print_help()
+        return
     if args.action is None and not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.print_help()
         return
