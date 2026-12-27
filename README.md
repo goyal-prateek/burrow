@@ -4,6 +4,10 @@ Publish local HTTP apps from your Mac on your own domain. Burrow routes multiple
 
 **Prototype for macOS.** The dashboard and CLI work with an existing locally managed tunnel. Initial tunnel setup is manual. Docker is optional.
 
+![Burrow terminal dashboard showing three apps, HTTPS status, and the selected app’s CPU, RAM, and recovery status](docs/images/burrow.png)
+
+*The Burrow dashboard with sample hostnames and simulated health and usage readings.*
+
 ## Try the dashboard
 
 Use Python 3.9 or newer with curses. The CLI uses the Python standard library and macOS command-line tools.
@@ -14,12 +18,27 @@ cd burrow
 ./burrow demo
 ```
 
+### Run `burrow` from anywhere
+
+`./burrow` runs the executable in the current directory. To use `burrow` from any directory, link it into a folder on your shell’s `PATH`. From the cloned checkout, run:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/burrow" "$HOME/.local/bin/burrow"
+export PATH="$HOME/.local/bin:$PATH"
+burrow demo
+```
+
+If that directory isn't already on your PATH, add the export line to `~/.zshrc` for future sessions. Keep the checkout in place so the link stays valid.
+
+### What the demo shows
+
 The demo uses three example hostnames and live probes. To bring up the first local origin, run `python3 prototypes/demo.py test` in another terminal. Use `test2` and `test3` for the other two. The example.com hostnames are placeholders, so public checks can fail in demo mode.
 
 | Action | Keyboard | Mouse |
 | --- | --- | --- |
 | Select an app | ↑ / ↓ or j / k | Click a row |
-| Inspect usage | Enter | Details |
+| Inspect usage | Enter or e | Details |
 | Check health | r | Check |
 | Preview HTTPS | o | Open |
 | Configure startup | b | Recovery |
