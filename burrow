@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Manage loopback HTTP routes on a running, locally managed Burrow tunnel."""
+import argparse
+import base64
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+from prototypes.login import detect
+from prototypes.verify_dns import add_options, verify
+
+
+def dns_client(root, domain):
+    pem = subprocess.check_output([str(root / 'keychain'), 'read', domain])
+    if detect(pem) != 'Selected domain: ' + domain:
+        sys.exit('Keychain zone mismatch')
+    block = pem.split(b'-----BEGIN ARGO TUNNEL TOKEN-----')[1].split(b'-----END')[0]
+    token = json.loads(base64.b64decode(block))
+    url = 'https://api.cloudflare.com/client/v4/zones/' + token['zoneID'] + '/dns_records'
+
+    def request(path, method='GET', body=None):
+        req = urllib.request.Request(url + path, method=method,
+            headers={'Authorization': 'Bearer ' + token['apiToken'], 'Content-Type': 'application/json'},
+            data=json.dumps(body).encode() if body else None)
+        with urllib.request.urlopen(req, timeout=15) as response:
+            data = json.load(response)
+        if not data['success']:
+            sys.exit('Cloudflare DNS operation failed')
+        return data['result']
+    return request
+
+
+def active(pid):
+    return subprocess.run(['ps', '-p', str(pid), '-o', 'command='],
+                          text=True, capture_output=True).stdout.strip()
+
+
+def rollout(root, binary, tunnel, previous, candidate):
+    def command(path):
+        return [binary, 'tunnel', '--config', str(path), 'run', tunnel]
+
+    old = subprocess.check_output(['pgrep', '-fx', re.escape(' '.join(command(previous)))],
+                                  text=True).split()
+    if len(old) != 1 or active(old[0]) != ' '.join(command(previous)):
+        sys.exit('Expected one active Burrow connector')
+    subprocess.run(command(candidate)[:-2] + ['ingress', 'validate'], check=True)
+    log = root / (candidate.stem + '.log')
+    with log.open('wb') as output:
+        process = subprocess.Popen(command(candidate), stdout=output, stderr=output,
+                                   stdin=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(80):
+        if process.poll() is not None:
+            sys.exit('Connector failed. See ' + str(log))
+        if 'Registered tunnel connection' in log.read_text():
+            break
+        time.sleep(.25)
+    else:
+        process.terminate()
+        sys.exit('Connector readiness timed out')
+    if active(old[0]) != ' '.join(command(previous)):
+        process.terminate()
+        sys.exit('Connector changed during rollout')
+    os.kill(int(old[0]), signal.SIGTERM)
+    for _ in range(150):
+        if not active(old[0]):
+            return
+        time.sleep(.25)
+    sys.exit('Old connector still draining. Check processes before retrying.')
+
+
+def save(path, state):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(state, indent=2))
+    tmp.replace(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=os.getenv('BURROW_HOME', '~/.burrow'))
+    parser.add_argument('--binary', default=os.getenv('BURROW_BIN'))
+    parser.add_argument('--domain', default=os.getenv('BURROW_DOMAIN'))
+    parser.add_argument('--config', help='Initial running config filename inside .cloudflared')
+    commands = parser.add_subparsers(dest='action')
+    commands.add_parser('list')
+    commands.add_parser('demo', help='Read-only dashboard for the three demo hostnames')
+    publish = commands.add_parser('publish')
+    publish.add_argument('host')
+    publish.add_argument('port', type=int)
+    publish.add_argument('--expect', help='Text required in the HTTPS response')
+    commands.add_parser('remove').add_argument('host')
+    add_options(commands.add_parser('check', help='Read-only public and local DNS/HTTPS diagnostics'))
+    preview = commands.add_parser('open', help='Preview HTTPS in an isolated Chrome window using public DNS')
+    preview.add_argument('host')
+    preview.add_argument('--expect', help='Required text in the HTTPS response')
+    resources = commands.add_parser('resources', help='View or edit resource settings')
+    resources.add_argument('host')
+    resources.add_argument('--cpu', type=float)
+    resources.add_argument('--ram', type=int, help='MiB')
+    resources.add_argument('--storage', type=int, help='MiB')
+    resources.add_argument('--directory')
+    resources.add_argument('--docker')
+    from prototypes import recovery
+    recovery.options(commands.add_parser('recovery', help='Prepare or reconcile startup state'))
+    args = parser.parse_args()
+    if args.action is None and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        parser.print_help()
+        return
+    if args.action == 'open':
+        from prototypes.browser import preview
+        preview(args.host, args.expect)
+        return
+    if args.action == 'check':
+        sys.exit(verify(args.host, args.expect, args.wait))
+    if args.action == 'demo':
+        from prototypes.tui import dashboard
+        import curses
+        apps = [(name + '.example.com', f'http://127.0.0.1:{18743+i}')
+                for i, name in enumerate(('test', 'test2', 'test3'))]
+        curses.wrapper(dashboard, apps, None, None, None)
+        return
+    root = args.root.expanduser().absolute()
+    if args.action is None and not (root / '.cloudflared/tunnel-id').exists():
+        sys.exit(f'Missing tunnel state in {root}. Set BURROW_HOME or run burrow demo for a read-only preview.')
+    if not args.binary:
+        args.binary = str(root / 'cloudflared') if (root / 'cloudflared').is_file() else 'cloudflared'
+    config = root / '.cloudflared'
+    tunnel = str(uuid.UUID((config / 'tunnel-id').read_text().strip()))
+    lock = (root / 'routes.lock').open('a')
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    path = root / 'routes.json'
+    state = json.loads(path.read_text()) if path.exists() else {
+        'config': args.config, 'domain': args.domain, 'apps': {}, 'tunnel': tunnel}
+    domain = state['domain']
+    if state['tunnel'] != tunnel or not domain or not state['config']:
+        sys.exit('Check tunnel ID or supply --domain and --config for the first run')
+    previous = config / state['config']
+    lines = previous.read_text().splitlines(keepends=True)
+    if lines[0].strip() != 'tunnel: ' + tunnel or lines[-1].strip() != '- service: http_status:404':
+        sys.exit('Expected a local tunnel config with a final 404')
+    if args.action == 'recovery':
+        recovery.run(args, root, state, lines, lock)
+        return
+    if args.action is None:
+        lock.close()
+        from prototypes.tui import run
+        run(lines, root, domain, args.binary)
+        return
+    if args.action == 'resources':
+        from prototypes.tui import routes
+        from prototypes.resources import describe, save as save_resources, settings
+        host = args.host.lower()
+        url = dict(routes(lines)).get(host)
+        if not url:
+            sys.exit('Unknown hostname')
+        item = settings(root, host, url)
+        changes = [args.cpu, args.ram, args.storage]
+        if any(v is not None for v in changes + [args.directory, args.docker]):
+            values = [old if new is None else new for old, new in zip(item.get('values', [0]*3), changes)]
+            directory = item.get('directory', '') if args.directory is None else args.directory
+            item = save_resources(root, host, url, values, directory, args.docker or item.get('docker', ''))
+        print(host, *describe(item, url), sep='\n')
+        return
+    if args.action == 'list':
+        for line in lines:
+            if line.strip().startswith('- hostname:'):
+                name = line.split()[-1]
+                print(name, 'managed' if name in state['apps'] else 'external')
+        return
+    host = args.host.lower()
+    label = host.removesuffix('.' + domain)
+    if host != label + '.' + domain or not re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label):
+        sys.exit('Expected one subdomain under ' + domain)
+    app = state['apps'].get(host)
+    adding = args.action == 'publish'
+    if not adding and not app:
+        sys.exit('Refusing to remove an untracked hostname')
+    api = dns_client(root, domain)
+    query = '?name=' + host
+    records = api(query)
+    target = tunnel + '.cfargotunnel.com'
+    rule = '  - hostname: ' + host + '\n'
+    if adding:
+        if records or app or rule in lines:
+            sys.exit('Hostname already in use')
+        if not 1 <= args.port <= 65535:
+            sys.exit('Invalid port')
+        origin = f'http://127.0.0.1:{args.port}'
+        subprocess.run(['curl', '-fsS', '--max-time', '5', '-o', '/dev/null', origin], check=True)
+        lines[-1:-1] = [rule, '    service: ' + origin + '\n']
+    else:
+        if records and (len(records) != 1 or records[0]['id'] != app['id']
+                        or records[0]['name'] != host or records[0]['type'] != 'CNAME'
+                        or records[0]['content'].rstrip('.') != target or not records[0]['proxied']):
+            sys.exit('DNS ownership mismatch')
+        if app.get('drained'):
+            if rule in lines:
+                sys.exit('Route unexpectedly restored')
+        elif lines.count(rule) != 1:
+            sys.exit('Unexpected ingress config')
+        else:
+            index = lines.index(rule)
+            if lines[index+1] != '    service: ' + app['origin'] + '\n':
+                sys.exit('Local destination changed')
+            del lines[index:index+2]
+
+    if adding or not app.get('drained'):
+        candidate = config / (uuid.uuid4().hex + '.yml')
+        candidate.write_text(''.join(lines))
+        rollout(root, args.binary, tunnel, previous, candidate)
+        state['config'] = candidate.name
+        if not adding:
+            app['drained'] = True
+        save(path, state)
+    if adding:
+        try:
+            record = api('', 'POST', {'type': 'CNAME', 'name': host, 'content': target, 'proxied': True})
+        except (OSError, ValueError, SystemExit):
+            print('DNS creation failed. Restoring previous ingress. Check DNS before retrying.', file=sys.stderr)
+            rollout(root, args.binary, tunnel, candidate, previous)
+            state['config'] = previous.name
+            save(path, state)
+            raise
+        state['apps'][host] = {'id': record['id'], 'origin': origin}
+        save(path, state)
+        print('Published https://' + host, flush=True)
+        sys.exit(verify(host, expected=args.expect, wait=20))
+    else:
+        if records:
+            api('/' + app['id'], 'DELETE')
+        if api(query):
+            sys.exit('DNS deletion unconfirmed')
+        managed_path = root / 'managed.json'
+        if managed_path.exists():
+            managed = json.loads(managed_path.read_text())
+            if host in managed:
+                del managed[host]
+                recovery.write(managed_path, managed)
+        del state['apps'][host]
+        save(path, state)
+        print('Removed route and DNS for', host)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        sys.exit(str(exc))
