@@ -2,19 +2,19 @@
 
 Use the [CLI](../burrow) from the repository root with Python 3.9+ on macOS. This prototype attaches to running HTTP apps. Start the app separately and keep it running while published.
 
-Burrow defaults to `~/.burrow` and uses the connector at `~/.burrow/cloudflared` when present. Override with `BURROW_HOME` and `BURROW_BIN` for isolated environments. The directory needs the compiled Keychain helper, .cloudflared/tunnel-id and the running connector's local configuration. Use the same path spelling as the running process. The initial config must use Burrow's indentation, a tunnel ID on the first line and the 404 fallback on the last line.
+## First deployment
+
+Run `burrow setup` and approve a Cloudflare-managed domain in your browser. Setup uses the returned zone, creates a locally managed tunnel and writes `~/.burrow/.cloudflared/config.yml` with a final 404 rule. It saves the active filename and zone in `~/.burrow/routes.json`. Each rollout may replace the active filename. Keep this directory private.
 
 ```sh
-./burrow --domain example.com --config initial.yml publish blog.example.com 3000 --expect 'My blog'
-./burrow list
-./burrow remove blog.example.com
+burrow publish 3000
+burrow publish blog 8080
+burrow list
 ```
 
-Supply the zone and running config on the first publication. Subsequent commands read routes.json in the private directory. The CLI supports a single zone and tunnel per directory and a single hostname label under the zone. Legacy routes appear as external and cannot be removed by this CLI. Keep the state file with the tunnel configuration.
+With example.com selected, the first command publishes app-3000.example.com and the second publishes blog.example.com. Both origins must already serve HTTP on loopback. Use `burrow check app-3000.example.com` for a pending HTTPS check. To unpublish, supply the complete hostname to `burrow remove app-3000.example.com`.
 
-Publishing checks DNS conflicts and local HTTP health, rolls the connector, creates a proxied CNAME and saves its ID. The root URL must serve a successful response. Use --expect to verify distinctive text. If verification is pending, retry with python3 prototypes/verify_dns.py followed by the hostname.
-
-Removal checks the saved DNS ID, hostname, proxy status and tunnel target before rolling out the reduced config. It leaves the local process running. If DNS deletion fails, rerun remove to retry. A failed DNS creation triggers an ingress rollback. Interrupted changes or ambiguous API timeouts may require manual reconciliation. The prototype starts background connectors without reboot supervision.
+Burrow defaults to `~/.burrow`. Override `BURROW_HOME` and `BURROW_BIN` to isolate environments. For existing manually configured tunnels, keep your previous config and supply --domain and --config on the first publish. Setup refuses to overwrite unrecognized tunnel files. An existing home must have a matching routes.json and tunnel ID. Rerunning setup reuses the saved configuration and checks the connector process. Cloudflare sign-in is required for a new home.
 
 ## Interactive project list
 

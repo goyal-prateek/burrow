@@ -13,9 +13,7 @@ brew install goyal-prateek/tap/burrow-cli
 burrow
 ```
 
-Use the full formula name. `brew install burrow` installs [LinkedIn’s Kafka tool](https://formulae.brew.sh/formula/burrow), which also uses the command `burrow`.
-
-Press **Enter** to explore the offline demo. Press **q** to quit. Once you've published an app, `burrow` opens your live dashboard directly.
+On first launch, press **Enter** to explore the offline demo or **q** to quit. After setup, `burrow` opens your live dashboard.
 
 ![Burrow terminal dashboard showing three apps, HTTPS status, and the selected app’s CPU, RAM, and recovery status](docs/images/burrow.png)
 
@@ -23,69 +21,29 @@ Press **Enter** to explore the offline demo. Press **q** to quit. Once you've pu
 
 ## Publish an app
 
-**You need a Cloudflare-managed domain for this step.** If your DNS is hosted elsewhere, [set up your domain on Cloudflare](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/) first. Burrow currently supports one domain per tunnel and one subdomain per app, such as `blog.example.com`.
-
-Run `burrow setup` for a short checklist. The first tunnel setup is manual. Start with an HTTP app running locally on port 3000, or substitute its port below. Publishing exposes the app to the internet, so check its authentication first.
-
-### 1. Connect Cloudflare
-
-Run these steps in the same terminal. Sign in, select your domain, and create a dedicated [locally managed tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/).
+Start a local HTTP app, then run these commands in your terminal. Replace `3000` with the port your app uses. **Publishing makes your app publicly accessible.** Check its authentication first.
 
 ```sh
-brew install cloudflared
-cloudflared tunnel login
-cloudflared tunnel create burrow
+burrow setup
+burrow publish 3000
 ```
 
-### 2. Save the tunnel settings
+1. **Connect once.** In the browser, sign in to Cloudflare and authorize the domain you want to use. Burrow remembers that domain, saves the certificate in macOS Keychain, creates a tunnel, writes the YAML, and starts the connector. If prompted, allow Keychain access.
+2. **Publish the port.** For a domain like `example.com`, port 3000 gets `https://app-3000.example.com`. Burrow checks the local app, creates the DNS record, and checks public HTTPS and local DNS. It refuses to overwrite an existing hostname.
 
-Replace `example.com` with the domain you selected and paste the tunnel UUID printed by the previous command. The following commands are for a fresh setup. They save the account certificate in macOS Keychain and keep the connector credentials in a private folder.
+Prefer a custom address? Use `burrow publish blog 3000` instead of the port-only command to get `https://blog.example.com`. Full hostnames also work.
+
+### Manage your apps
 
 ```sh
-export BURROW_HOME="$HOME/.burrow"
-mkdir -p -m 700 "$BURROW_HOME/.cloudflared"
-chmod 700 "$BURROW_HOME"
-install -m 700 "$(brew --prefix goyal-prateek/tap/burrow-cli)/libexec/keychain" "$BURROW_HOME/keychain"
-export BURROW_BIN="$(command -v cloudflared)"
-export DOMAIN=example.com
-export TUNNEL_ID=replace-with-your-tunnel-uuid
-"$BURROW_HOME/keychain" save "$DOMAIN" < "$HOME/.cloudflared/cert.pem"
-install -m 600 "$HOME/.cloudflared/$TUNNEL_ID.json" "$BURROW_HOME/.cloudflared/$TUNNEL_ID.json"
-echo "$TUNNEL_ID" > "$BURROW_HOME/.cloudflared/tunnel-id"
+burrow                     # Open the dashboard
+burrow list                # Show published apps
+burrow publish api 8080    # Publish another app on the same tunnel
 ```
 
-### 3. Start the tunnel
+Press **a** or click **+ Add app** in the dashboard to publish another service. To remove the first public route while keeping its local server running, use `burrow remove app-3000.example.com` with your actual domain.
 
-Create the initial configuration and start the connector in the background. Wait until the log shows `Registered tunnel connection`.
-
-```sh
-cat > "$BURROW_HOME/.cloudflared/initial.yml" <<EOF_CONFIG
-tunnel: $TUNNEL_ID
-credentials-file: "$BURROW_HOME/.cloudflared/$TUNNEL_ID.json"
-ingress:
-  - service: http_status:404
-EOF_CONFIG
-"$BURROW_BIN" tunnel --config "$BURROW_HOME/.cloudflared/initial.yml" run "$TUNNEL_ID" > "$BURROW_HOME/initial.log" 2>&1 &
-tail -f "$BURROW_HOME/initial.log"
-```
-
-Press **Ctrl+C** to stop following the log. The connector keeps running in the background.
-
-### 4. Publish and verify
-
-Choose an unused subdomain. The example below maps `blog` to port 3000. Burrow checks the local app, creates the DNS record, and verifies HTTPS.
-
-```sh
-burrow --domain "$DOMAIN" --config initial.yml publish "blog.$DOMAIN" 3000
-burrow list
-burrow
-```
-
-Burrow replaces the initial connector as routes change. It records DNS ownership in `~/.burrow/routes.json`. Keep this directory private and outside the checkout. To unpublish, run `burrow remove "blog.$DOMAIN"`. This leaves the local app running.
-
-### Add another app
-
-Press **a** or click **+ Add app**. Enter the local port and a subdomain label, review the URL, then choose **Publish**. The apps can be native processes or Docker containers.
+Burrow supports one Cloudflare DNS zone per Burrow home and one subdomain label per app. [Connect your domain to Cloudflare](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/) if you haven't already. Keep `~/.burrow` private. Run `burrow setup` again to start a stopped connector using its saved routes.
 
 ## Dashboard controls
 
@@ -109,7 +67,7 @@ Use Tab to focus actions, Enter to activate, Esc to go back, and q to quit the d
 
 ## Run from source
 
-Use Python 3.9 or newer with curses. From a checkout, `./burrow` runs the local executable. For publishing from source, compile the helper with `swiftc prototypes/keychain.swift -o "$BURROW_HOME/keychain"` in place of the Homebrew helper copy above.
+Use Python 3.9 or newer with curses. From a checkout, `./burrow` runs the local executable. For publishing from source, install cloudflared with `brew install cloudflared` and run `./burrow setup`. Burrow compiles its Keychain helper with Swift on first use.
 
 ```sh
 git clone https://github.com/goyal-prateek/burrow.git

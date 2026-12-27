@@ -16,11 +16,12 @@ import urllib.request
 import uuid
 
 from prototypes.login import detect
+from prototypes.setup import keychain, publish_target, setup
 from prototypes.verify_dns import add_options, verify
 
 
 def dns_client(root, domain):
-    pem = subprocess.check_output([str(root / 'keychain'), 'read', domain])
+    pem = subprocess.check_output([str(keychain(root)), 'read', domain])
     if detect(pem) != 'Selected domain: ' + domain:
         sys.exit('Keychain zone mismatch')
     block = pem.split(b'-----BEGIN ARGO TUNNEL TOKEN-----')[1].split(b'-----END')[0]
@@ -96,11 +97,11 @@ def main():
     parser.add_argument('--config', help='Initial running config filename inside .cloudflared')
     commands = parser.add_subparsers(dest='action')
     commands.add_parser('list')
-    commands.add_parser('setup', help='Show first-run setup instructions')
+    commands.add_parser('setup', help='Sign in to Cloudflare and start a dedicated tunnel')
     commands.add_parser('demo', help='Read-only dashboard for the three demo hostnames')
     publish = commands.add_parser('publish')
-    publish.add_argument('host')
-    publish.add_argument('port', type=int)
+    publish.add_argument('host', help='Port, subdomain label or full hostname')
+    publish.add_argument('port', type=int, nargs='?', help='Local HTTP port when specifying a name')
     publish.add_argument('--expect', help='Text required in the HTTPS response')
     commands.add_parser('remove').add_argument('host')
     add_options(commands.add_parser('check', help='Read-only public and local DNS/HTTPS diagnostics'))
@@ -126,13 +127,6 @@ def main():
         return
     if args.action == 'check':
         sys.exit(verify(args.host, args.expect, args.wait))
-    if args.action == 'setup':
-        print('Burrow · Cloudflare setup')
-        print('1. Start a local HTTP app and install cloudflared: brew install cloudflared')
-        print('2. Connect a Cloudflare zone and create a locally managed tunnel.')
-        print('3. Follow the configuration steps at https://github.com/goyal-prateek/burrow#publish-an-app')
-        print('Use burrow demo to explore without publishing.')
-        return
     if args.action == 'demo':
         from prototypes.tui import dashboard
         import curses
@@ -148,7 +142,12 @@ def main():
         return
     if not args.binary:
         args.binary = str(root / 'cloudflared') if (root / 'cloudflared').is_file() else 'cloudflared'
+    if args.action == 'setup':
+        setup(root, args.binary, args.domain, save)
+        return
     config = root / '.cloudflared'
+    if not (config / 'tunnel-id').is_file():
+        sys.exit('Run burrow setup first.')
     tunnel = str(uuid.UUID((config / 'tunnel-id').read_text().strip()))
     lock = (root / 'routes.lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX)
@@ -157,7 +156,7 @@ def main():
         'config': args.config, 'domain': args.domain, 'apps': {}, 'tunnel': tunnel}
     domain = state['domain']
     if state['tunnel'] != tunnel or not domain or not state['config']:
-        sys.exit('Check tunnel ID or supply --domain and --config for the first run')
+        sys.exit('Check the tunnel ID and saved route state. For a new installation run burrow setup.')
     previous = config / state['config']
     lines = previous.read_text().splitlines(keepends=True)
     if lines[0].strip() != 'tunnel: ' + tunnel or lines[-1].strip() != '- service: http_status:404':
@@ -191,6 +190,8 @@ def main():
                 name = line.split()[-1]
                 print(name, 'managed' if name in state['apps'] else 'external')
         return
+    if args.action == 'publish':
+        args.host, args.port = publish_target(args.host, args.port, domain)
     host = args.host.lower()
     label = host.removesuffix('.' + domain)
     if host != label + '.' + domain or not re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label):
